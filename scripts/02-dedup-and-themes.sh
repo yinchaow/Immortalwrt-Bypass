@@ -1,0 +1,21 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# Executed inside the ImmortalWrt source root AFTER `./scripts/feeds update -a`
+# and BEFORE `./scripts/feeds install -a`.
+
+# 1. Remove conflicting proxy/geodata packages from upstream feeds so
+#    passwall_packages always provides the exact versions PassWall2 expects.
+rm -rf feeds/packages/net/{xray-core,v2ray-geodata,sing-box,chinadns-ng,dns2socks,hysteria,ipt2socks,microsocks,naiveproxy,shadowsocks-rust,shadowsocksr-libev,simple-obfs,tcping,v2ray-plugin,xray-plugin,geoview,shadow-tls,smartdns}
+
+# 2. Remove bundled Argon theme/config in feeds/luci (if present) and install
+#    latest jerrykuku/luci-theme-argon + luci-app-argon-config.
+rm -rf feeds/luci/themes/luci-theme-argon
+rm -rf feeds/luci/applications/luci-app-argon-config
+rm -rf package/custom/luci-theme-argon package/custom/luci-app-argon-config
+
+mkdir -p package/custom
+git clone --depth=1 https://github.com/jerrykuku/luci-theme-argon.git package/custom/luci-theme-argon
+git clone --depth=1 https://github.com/jerrykuku/luci-app-argon-config.git package/custom/luci-app-argon-config
+
+echo "[02-dedup-and-themes] Done."

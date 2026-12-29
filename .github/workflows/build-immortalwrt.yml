@@ -1,0 +1,197 @@
+name: Build ImmortalWrt x86_64 Bypass Router
+
+on:
+  workflow_dispatch:
+    inputs:
+      ssh:
+        description: "Enable tmate SSH debug session before compile"
+        type: boolean
+        required: false
+        default: false
+      publish_release:
+        description: "Publish firmware to GitHub Releases"
+        type: boolean
+        required: false
+        default: true
+  schedule:
+    # Weekly build: Monday 04:00 CST (Sunday 20:00 UTC)
+    - cron: "0 20 * * 0"
+
+concurrency:
+  group: immortalwrt-build-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+
+env:
+  REPO_URL: https://github.com/immortalwrt/immortalwrt.git
+  REPO_BRANCH: openwrt-25.12
+  CONFIG_FILE: configs/x86_64-bypass.config
+  KEEP_RELEASES: "5"
+  TZ: Asia/Shanghai
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 350
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Free disk space on runner
+        run: |
+          df -h
+          sudo rm -rf /usr/share/dotnet
+          sudo rm -rf /usr/local/lib/android
+          sudo rm -rf /opt/ghc
+          sudo rm -rf /opt/hostedtoolcache/CodeQL
+          sudo rm -rf /usr/local/share/boost
+          sudo rm -rf "$AGENT_TOOLSDIRECTORY"
+          sudo docker image prune --all --force || true
+          sudo apt-get clean
+          df -h
+
+      - name: Install build dependencies
+        run: |
+          sudo -E apt-get -qq update
+          sudo -E apt-get -qq install -y \
+            ack antlr3 asciidoc autoconf automake autopoint binutils bison build-essential \
+            bzip2 ccache clang cmake cpio curl device-tree-compiler ecj fastjar flex gawk \
+            gettext git gperf haveged help2man intltool jq libc6-dev-i386 libelf-dev \
+            libfuse-dev libglib2.0-dev libgmp3-dev libltdl-dev libmpc-dev libmpfr-dev \
+            libncurses-dev libpython3-dev libreadline-dev libssl-dev libtool llvm lrzsz \
+            mkisofs msmtp ninja-build p7zip p7zip-full patch pkgconf python3 python3-pip \
+            python3-ply python3-docutils python3-pyelftools python3-setuptools qemu-utils \
+            re2c rsync scons squashfs-tools subversion swig texinfo uglifyjs upx-ucl \
+            unzip vim wget xmlto xxd zlib1g-dev zstd openssl
+
+      - name: Clone ImmortalWrt source
+        run: |
+          git clone --depth=1 --branch "${REPO_BRANCH}" "${REPO_URL}" immortalwrt
+          echo "IMMORTALWRT_SHA=$(git -C immortalwrt rev-parse --short HEAD)" >> "$GITHUB_ENV"
+
+      - name: Configure and update feeds
+        working-directory: immortalwrt
+        run: |
+          bash "$GITHUB_WORKSPACE/scripts/01-feeds.sh"
+          ./scripts/feeds update -a
+          bash "$GITHUB_WORKSPACE/scripts/02-dedup-and-themes.sh"
+          ./scripts/feeds install -a
+          echo "PASSWALL2_SHA=$(git -C feeds/passwall2 rev-parse --short HEAD 2>/dev/null || echo unknown)" >> "$GITHUB_ENV"
+          echo "PASSWALL_PKG_SHA=$(git -C feeds/passwall_packages rev-parse --short HEAD 2>/dev/null || echo unknown)" >> "$GITHUB_ENV"
+          echo "ARGON_SHA=$(git -C package/custom/luci-theme-argon rev-parse --short HEAD 2>/dev/null || echo unknown)" >> "$GITHUB_ENV"
+
+      - name: Restore ccache
+        uses: actions/cache@v4
+        with:
+          path: immortalwrt/.ccache
+          key: ccache-${{ env.REPO_BRANCH }}-x86_64-${{ github.run_id }}
+          restore-keys: |
+            ccache-${{ env.REPO_BRANCH }}-x86_64-
+
+      - name: Apply custom files and config
+        working-directory: immortalwrt
+        env:
+          BYPASS_HOSTNAME: ${{ secrets.BYPASS_HOSTNAME }}
+          LAN_IP: ${{ secrets.LAN_IP }}
+          LAN_NETMASK: ${{ secrets.LAN_NETMASK }}
+          LAN_GATEWAY: ${{ secrets.LAN_GATEWAY }}
+          LAN_DNS: ${{ secrets.LAN_DNS }}
+          DISABLE_LAN_DHCP: ${{ secrets.DISABLE_LAN_DHCP }}
+          DISABLE_LAN_IPV6: ${{ secrets.DISABLE_LAN_IPV6 }}
+          ENABLE_LAN_MASQ: ${{ secrets.ENABLE_LAN_MASQ }}
+          REMOVE_WAN_INTERFACES: ${{ secrets.REMOVE_WAN_INTERFACES }}
+          ROOT_PASSWORD: ${{ secrets.ROOT_PASSWORD }}
+          ROOT_PASSWORD_HASH: ${{ secrets.ROOT_PASSWORD_HASH }}
+          SSH_PUBLIC_KEY: ${{ secrets.SSH_PUBLIC_KEY }}
+        run: |
+          bash "$GITHUB_WORKSPACE/scripts/03-customize.sh"
+          cp "$GITHUB_WORKSPACE/$CONFIG_FILE" .config
+          make defconfig
+          echo "=== Key resolved config entries ==="
+          grep -E '^CONFIG_PACKAGE_(luci-app-passwall2|xray-core|hysteria|sing-box|geoview|v2ray-geoip|v2ray-geosite|dnsmasq-full|luci-theme-argon|kmod-nft-tproxy|kmod-tun)=' .config || true
+          echo "=== Partition & image entries ==="
+          grep -E '^CONFIG_(TARGET_ROOTFS_SQUASHFS|TARGET_ROOTFS_PARTSIZE|GRUB_EFI_IMAGES|TARGET_IMAGES_GZIP)=' .config || true
+
+      - name: Optional SSH debug session
+        if: ${{ inputs.ssh == true }}
+        uses: mxschmitt/action-tmate@v3
+        with:
+          limit-access-to-actor: true
+
+      - name: Download package sources
+        working-directory: immortalwrt
+        run: |
+          make download -j8
+          find dl -size -1024c -exec ls -l {} \; -exec rm -f {} \;
+
+      - name: Compile firmware
+        working-directory: immortalwrt
+        run: |
+          mkdir -p .ccache
+          echo "CCACHE_DIR=$PWD/.ccache" >> "$GITHUB_ENV"
+          echo "=== Build started at $(date '+%F %T %Z') with $(nproc) threads ==="
+          make -j"$(nproc)" || make -j1 V=s
+          echo "=== Build finished at $(date '+%F %T %Z') ==="
+          ccache -s || true
+
+      - name: Prepare release artifacts
+        id: prepare
+        run: |
+          BUILD_TAG="v$(date '+%Y.%m.%d-%H%M')"
+          OUT_DIR="$GITHUB_WORKSPACE/release_assets"
+          TARGET_DIR="$GITHUB_WORKSPACE/immortalwrt/bin/targets/x86/64"
+          mkdir -p "$OUT_DIR"
+
+          echo "=== Target output listing ==="
+          ls -lh "$TARGET_DIR"
+
+          cp "$TARGET_DIR"/*combined-efi.img.gz "$OUT_DIR/"
+          [ -f "$TARGET_DIR/config.buildinfo" ] && cp "$TARGET_DIR/config.buildinfo" "$OUT_DIR/"
+          [ -f "$TARGET_DIR/sha256sums" ] && cp "$TARGET_DIR/sha256sums" "$OUT_DIR/"
+          ls "$TARGET_DIR"/*.manifest >/dev/null 2>&1 && cp "$TARGET_DIR"/*.manifest "$OUT_DIR/" || true
+
+          (cd "$OUT_DIR" && sha256sum *combined-efi.img.gz > firmware.sha256)
+
+          cat > "$GITHUB_WORKSPACE/release_notes.md" <<EOF
+          ## ImmortalWrt x86_64 旁路由构建 (${BUILD_TAG})
+
+          - **Branch**: \`${REPO_BRANCH}\` (\`${IMMORTALWRT_SHA}\`)
+          - **PassWall2**: \`${PASSWALL2_SHA}\` / packages \`${PASSWALL_PKG_SHA}\`
+          - **Argon Theme**: \`${ARGON_SHA}\`
+          - **Built Cores**: \`xray-core\`, \`hysteria\` (Hysteria2), \`sing-box\` (backup), \`geoview\`, \`v2ray-geoip\`, \`v2ray-geosite\`
+          - **Image Format**: \`SquashFS + EFI\` (\`combined-efi.img.gz\`, 512MB rootfs)
+          - **Network Profile**: IPv4 TPROXY bypass router defaults (DHCP/IPv6 RA disabled at runtime, loopbacks preserved)
+          EOF
+
+          echo "build_tag=$BUILD_TAG" >> "$GITHUB_OUTPUT"
+          ls -lh "$OUT_DIR"
+
+      - name: Upload workflow artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: immortalwrt-x86_64-bypass-${{ steps.prepare.outputs.build_tag }}
+          path: release_assets/*
+          retention-days: 14
+
+      - name: Publish GitHub Release
+        if: ${{ github.event_name == 'schedule' || inputs.publish_release == true }}
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.prepare.outputs.build_tag }}
+          name: ImmortalWrt 25.12 x86_64 Bypass (${{ steps.prepare.outputs.build_tag }})
+          body_path: release_notes.md
+          files: release_assets/*
+
+      - name: Prune old releases (keep latest 5)
+        if: ${{ github.event_name == 'schedule' || inputs.publish_release == true }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAGS=$(gh release list --limit 50 --json tagName,createdAt --jq 'sort_by(.createdAt) | reverse | .['"${KEEP_RELEASES}"':] | .[].tagName')
+          for tag in $TAGS; do
+            echo "Deleting old release: $tag"
+            gh release delete "$tag" --yes --cleanup-tag || true
+          done

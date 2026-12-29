@@ -1,0 +1,23 @@
+# Local build outputs and working directories
+immortalwrt/
+bin/
+build_dir/
+staging_dir/
+dl/
+tmp/
+logs/
+.ccache/
+.config
+.config.old
+
+# Local secrets and overrides (never commit!)
+.env
+*.local
+files/etc/dropbear/authorized_keys
+files/etc/uci-defaults/99-bypass-custom
+
+# OS / editor artifacts
+.DS_Store
+*.swp
+*.swo
+*~
