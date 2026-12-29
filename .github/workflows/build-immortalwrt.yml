@@ -85,13 +85,26 @@ jobs:
           bash "$GITHUB_WORKSPACE/scripts/01-feeds.sh"
           ./scripts/feeds update -a
           bash "$GITHUB_WORKSPACE/scripts/02-dedup-and-themes.sh"
+          ./scripts/feeds update -i
           ./scripts/feeds install -a
+          ./scripts/feeds install -a -f -p passwall_packages
+          ./scripts/feeds install -a -f -p passwall2
+          echo "=== Verify no broken feed symlinks for passwall2 deps ==="
+          for pkg in xray-core hysteria sing-box geoview tcping v2ray-geodata luci-app-passwall2; do
+            link=$(find package/feeds -maxdepth 2 -name "$pkg" -print -quit)
+            if [ -z "$link" ] || [ ! -e "$link" ]; then
+              echo "::error::Missing or broken feed symlink for $pkg ($link)"
+              exit 1
+            fi
+            echo "OK: $link -> $(readlink -f "$link")"
+          done
           echo "PASSWALL2_SHA=$(git -C feeds/passwall2 rev-parse --short HEAD 2>/dev/null || echo unknown)" >> "$GITHUB_ENV"
           echo "PASSWALL_PKG_SHA=$(git -C feeds/passwall_packages rev-parse --short HEAD 2>/dev/null || echo unknown)" >> "$GITHUB_ENV"
           echo "ARGON_SHA=$(git -C package/custom/luci-theme-argon rev-parse --short HEAD 2>/dev/null || echo unknown)" >> "$GITHUB_ENV"
 
       - name: Restore ccache
-        uses: actions/cache@v4
+        id: cache-restore
+        uses: actions/cache/restore@v4
         with:
           path: immortalwrt/.ccache
           key: ccache-${{ env.REPO_BRANCH }}-x86_64-${{ github.run_id }}
@@ -118,7 +131,14 @@ jobs:
           cp "$GITHUB_WORKSPACE/$CONFIG_FILE" .config
           make defconfig
           echo "=== Key resolved config entries ==="
-          grep -E '^CONFIG_PACKAGE_(luci-app-passwall2|xray-core|hysteria|sing-box|geoview|v2ray-geoip|v2ray-geosite|dnsmasq-full|luci-theme-argon|kmod-nft-tproxy|kmod-tun)=' .config || true
+          grep -E '^CONFIG_PACKAGE_(luci-app-passwall2|xray-core|hysteria|sing-box|geoview|v2ray-geoip|v2ray-geosite|tcping|dnsmasq-full|luci-theme-argon|kmod-nft-tproxy|kmod-tun)=' .config || true
+          echo "=== Assert required packages are selected (=y) ==="
+          for sym in luci-app-passwall2 xray-core hysteria sing-box geoview v2ray-geoip v2ray-geosite tcping dnsmasq-full luci-theme-argon kmod-nft-tproxy kmod-tun; do
+            if ! grep -q "^CONFIG_PACKAGE_${sym}=y$" .config; then
+              echo "::error::Required package CONFIG_PACKAGE_${sym} is NOT set to =y after make defconfig!"
+              exit 1
+            fi
+          done
           echo "=== Partition & image entries ==="
           grep -E '^CONFIG_(TARGET_ROOTFS_SQUASHFS|TARGET_ROOTFS_PARTSIZE|GRUB_EFI_IMAGES|TARGET_IMAGES_GZIP)=' .config || true
 
@@ -143,6 +163,13 @@ jobs:
           make -j"$(nproc)" || make -j1 V=s
           echo "=== Build finished at $(date '+%F %T %Z') ==="
           ccache -s || true
+
+      - name: Save ccache
+        if: ${{ always() && steps.cache-restore.outputs.cache-hit != 'true' && hashFiles('immortalwrt/.ccache/**') != '' }}
+        uses: actions/cache/save@v4
+        with:
+          path: immortalwrt/.ccache
+          key: ccache-${{ env.REPO_BRANCH }}-x86_64-${{ github.run_id }}
 
       - name: Prepare release artifacts
         id: prepare
