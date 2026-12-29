@@ -1,6 +1,13 @@
 name: Build ImmortalWrt x86_64 Bypass Router
 
 on:
+  push:
+    branches:
+      - main
+    paths:
+      - "configs/**"
+      - "scripts/**"
+      - ".github/workflows/build-immortalwrt.yml"
   workflow_dispatch:
     inputs:
       ssh:
@@ -177,7 +184,7 @@ jobs:
           retention-days: 14
 
       - name: Publish GitHub Release
-        if: ${{ github.event_name == 'schedule' || inputs.publish_release == true }}
+        if: ${{ github.event_name != 'workflow_dispatch' || inputs.publish_release == true }}
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ steps.prepare.outputs.build_tag }}
@@ -186,7 +193,7 @@ jobs:
           files: release_assets/*
 
       - name: Prune old releases (keep latest 5)
-        if: ${{ github.event_name == 'schedule' || inputs.publish_release == true }}
+        if: ${{ github.event_name != 'workflow_dispatch' || inputs.publish_release == true }}
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
