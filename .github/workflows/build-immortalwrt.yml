@@ -131,9 +131,9 @@ jobs:
           cp "$GITHUB_WORKSPACE/$CONFIG_FILE" .config
           make defconfig
           echo "=== Key resolved config entries ==="
-          grep -E '^CONFIG_PACKAGE_(luci-app-passwall2|xray-core|hysteria|sing-box|geoview|v2ray-geoip|v2ray-geosite|tcping|dnsmasq-full|luci-theme-argon|kmod-nft-tproxy|kmod-tun)=' .config || true
+          grep -E '^CONFIG_PACKAGE_(luci-app-passwall2|xray-core|hysteria|sing-box|geoview|v2ray-geoip|v2ray-geosite|tcping|dnsmasq-full|luci-theme-aurora|luci-theme-argon|luci-theme-kucat|luci-theme-alpha|kmod-nft-tproxy|kmod-tun)=' .config || true
           echo "=== Assert required packages are selected (=y) ==="
-          for sym in luci-app-passwall2 xray-core hysteria sing-box geoview v2ray-geoip v2ray-geosite tcping dnsmasq-full luci-theme-argon kmod-nft-tproxy kmod-tun; do
+          for sym in luci-app-passwall2 xray-core hysteria sing-box geoview v2ray-geoip v2ray-geosite tcping dnsmasq-full luci-theme-aurora luci-theme-argon luci-theme-kucat luci-theme-alpha kmod-nft-tproxy kmod-tun; do
             if ! grep -q "^CONFIG_PACKAGE_${sym}=y$" .config; then
               echo "::error::Required package CONFIG_PACKAGE_${sym} is NOT set to =y after make defconfig!"
               exit 1

@@ -77,8 +77,10 @@ uci -q set system.@system[0].zonename='Asia/Shanghai'
 uci -q set system.@system[0].timezone='CST-8'
 uci commit system
 
-# Set Argon as default LuCI theme & Simplified Chinese language
-if [ -d /www/luci-static/argon ]; then
+# Set Aurora as default LuCI theme (fallback to Argon) & Simplified Chinese language
+if [ -d /www/luci-static/aurora ]; then
+  uci -q set luci.main.mediaurlbase='/luci-static/aurora'
+elif [ -d /www/luci-static/argon ]; then
   uci -q set luci.main.mediaurlbase='/luci-static/argon'
 fi
 uci -q set luci.main.lang='zh_cn'
