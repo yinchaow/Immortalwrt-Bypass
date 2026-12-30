@@ -8,7 +8,12 @@ set -euo pipefail
 #    passwall_packages always provides the exact versions PassWall2 expects.
 rm -rf feeds/packages/net/{xray-core,v2ray-geodata,sing-box,chinadns-ng,dns2socks,hysteria,ipt2socks,microsocks,naiveproxy,shadowsocks-rust,shadowsocksr-libev,simple-obfs,tcping,v2ray-plugin,xray-plugin,geoview,shadow-tls,smartdns}
 
-# 2. Remove bundled Argon theme/config in feeds/luci (if present) and install
+# 2. Upgrade golang feed to 1.27.x (required by latest xray-core in passwall_packages;
+#    ImmortalWrt openwrt-25.12 ships go 1.26.x).
+rm -rf feeds/packages/lang/golang
+git clone --depth=1 -b 27.x https://github.com/sbwml/packages_lang_golang.git feeds/packages/lang/golang
+
+# 3. Remove bundled Argon theme/config in feeds/luci (if present) and install
 #    latest jerrykuku/luci-theme-argon + luci-app-argon-config.
 rm -rf feeds/luci/themes/luci-theme-argon
 rm -rf feeds/luci/applications/luci-app-argon-config

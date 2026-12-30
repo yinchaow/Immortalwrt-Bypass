@@ -165,7 +165,7 @@ jobs:
           ccache -s || true
 
       - name: Save ccache
-        if: ${{ always() && steps.cache-restore.outputs.cache-hit != 'true' && hashFiles('immortalwrt/.ccache/**') != '' }}
+        if: ${{ always() && steps.cache-restore.outputs.cache-hit != 'true' }}
         uses: actions/cache/save@v4
         with:
           path: immortalwrt/.ccache
